@@ -2,7 +2,8 @@ require("dotenv").config();
 const {
   Client, GatewayIntentBits, ChannelType, PermissionFlagsBits,
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder,
-  TextInputBuilder, TextInputStyle, EmbedBuilder, Events
+  TextInputBuilder, TextInputStyle, EmbedBuilder, Events,
+  UserSelectMenuBuilder, StringSelectMenuBuilder
 } = require("discord.js");
 const store = require("./database");
 const registerCommands = require("./deploy-commands");
@@ -52,6 +53,8 @@ function dealEmbed(deal) {
       { name: "Payment verification", value: deal.payment_verified ? "Verified by staff" : "Not verified", inline: true },
       { name: "Creator IGN", value: deal.creator_ign, inline: true },
       { name: "Other trader IGN", value: deal.other_ign, inline: true },
+      { name: "Participants", value: "Creator: <@" + deal.creator_id + ">\nSecond trader: " + (deal.other_user_id ? "<@" + deal.other_user_id + ">" : "Not added yet"), inline: false },
+      { name: "Seller / Buyer", value: "Seller: " + (deal.seller_user_id ? "<@" + deal.seller_user_id + ">" : "Not assigned") + "\nBuyer: " + (deal.buyer_user_id ? "<@" + deal.buyer_user_id + ">" : "Not assigned"), inline: false },
       { name: "Status", value: deal.status, inline: true },
       { name: "Creator confirmation", value: deal.creator_confirmed ? "Confirmed" : "Waiting", inline: true }
     ).setFooter({ text: "Deal ID: " + deal.id });
@@ -68,7 +71,9 @@ function ticketRows(deal) {
     new ButtonBuilder().setCustomId("deal:verify:" + deal.id).setLabel("Verify payment").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId("deal:complete:" + deal.id).setLabel("Mark completed").setStyle(ButtonStyle.Success)
   );
-  return [row, staff];
+  const addTrader = new ActionRowBuilder().addComponents(new UserSelectMenuBuilder().setCustomId("deal:add_trader:" + deal.id).setPlaceholder("Add the second Discord trader").setMinValues(1).setMaxValues(1));
+  const assignRoles = new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId("deal:roles:" + deal.id).setPlaceholder("Staff: choose who is the seller").addOptions({ label: "Creator is Seller · second trader is Buyer", value: "creator_seller" }, { label: "Second trader is Seller · creator is Buyer", value: "other_seller" }));
+  return [row, staff, addTrader, assignRoles];
 }
 async function sendLog(guild, deal, action) {
   const channelId = setting(guild.id, "log_channel_id", process.env.LOG_CHANNEL_ID);
@@ -88,6 +93,7 @@ async function createTicket(interaction, deal) {
     { id: interaction.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] }
   ];
   const staffRole = staffRoleFor(guild.id);
+  if (deal.other_user_id) overwrites.push({ id: deal.other_user_id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] });
   if (staffRole) overwrites.push({ id: staffRole, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] });
   const channel = await guild.channels.create({
     name: ("deal-" + deal.id + "-" + interaction.user.username).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 90),
@@ -140,6 +146,9 @@ client.on(Events.InteractionCreate, async interaction => {
         };
         try {
           const role = await makeOrReuseRole();
+          const makeOrReuseNamedRole = async (key, name, color) => { const saved = setting(guild.id, key); const existing = saved ? await guild.roles.fetch(saved).catch(() => null) : null; return existing || guild.roles.cache.find(r => r.name === name) || await guild.roles.create({ name, color, reason: "DonutSMP Auto MM participant roles" }); };
+          const sellerRole = await makeOrReuseNamedRole("seller_role_id", "Seller", 0xE67E22);
+          const buyerRole = await makeOrReuseNamedRole("buyer_role_id", "Buyer", 0x3498DB);
           const privateOverwrites = [
             { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
             { id: role.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] }
@@ -148,6 +157,8 @@ client.on(Events.InteractionCreate, async interaction => {
           const panel = await makeOrReuseChannel("panel_channel_id", "mm-deals", ChannelType.GuildText);
           const logs = await makeOrReuseChannel("log_channel_id", "mm-logs", ChannelType.GuildText, { permissionOverwrites: privateOverwrites });
           store.setSetting(guild.id, "staff_role_id", role.id);
+          store.setSetting(guild.id, "seller_role_id", sellerRole.id);
+          store.setSetting(guild.id, "buyer_role_id", buyerRole.id);
           store.setSetting(guild.id, "ticket_category_id", category.id);
           store.setSetting(guild.id, "panel_channel_id", panel.id);
           store.setSetting(guild.id, "log_channel_id", logs.id);
@@ -225,6 +236,32 @@ client.on(Events.InteractionCreate, async interaction => {
       return createTicket(interaction, deal);
     }
 
+    if (interaction.isUserSelectMenu() && interaction.customId.startsWith("deal:add_trader:")) {
+      const id = Number(interaction.customId.split(":")[2]); const deal = store.getDeal(id);
+      if (!deal || deal.guild_id !== interaction.guildId) return interaction.reply({ content: "Deal not found.", ephemeral: true });
+      if (interaction.user.id !== deal.creator_id && !isStaff(interaction.member, interaction.guildId)) return interaction.reply({ content: "Only the creator or staff can add the second trader.", ephemeral: true });
+      const traderId = interaction.values[0]; if (traderId === deal.creator_id) return interaction.reply({ content: "Choose a different Discord user.", ephemeral: true });
+      const ticket = await interaction.guild.channels.fetch(deal.channel_id).catch(() => null); if (!ticket?.isTextBased()) return interaction.reply({ content: "Ticket channel not found.", ephemeral: true });
+      await ticket.permissionOverwrites.edit(traderId, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true });
+      const updated = store.updateDeal(id, { other_user_id: traderId, seller_user_id: null, buyer_user_id: null });
+      await interaction.reply({ content: "Added <@" + traderId + "> to this ticket. Staff can now assign Seller and Buyer.", ephemeral: true });
+      const messages = await ticket.messages.fetch({ limit: 20 }); const panelMessage = messages.find(m => m.author.id === client.user.id && m.embeds[0]?.footer?.text === "Deal ID: " + id);
+      if (panelMessage) await panelMessage.edit({ embeds: [dealEmbed(updated)], components: ticketRows(updated) });
+      await ticket.send({ content: "Second trader added: <@" + traderId + ">. Staff can now assign Seller and Buyer." }); return;
+    }
+    if (interaction.isStringSelectMenu() && interaction.customId.startsWith("deal:roles:")) {
+      const id = Number(interaction.customId.split(":")[2]); let deal = store.getDeal(id);
+      if (!deal || deal.guild_id !== interaction.guildId) return interaction.reply({ content: "Deal not found.", ephemeral: true });
+      if (!isStaff(interaction.member, interaction.guildId)) return interaction.reply({ content: "Only staff can assign roles.", ephemeral: true });
+      if (!deal.other_user_id) return interaction.reply({ content: "Add the second trader first.", ephemeral: true });
+      const creatorSeller = interaction.values[0] === "creator_seller"; const sellerId = creatorSeller ? deal.creator_id : deal.other_user_id; const buyerId = creatorSeller ? deal.other_user_id : deal.creator_id;
+      const sellerRole = await interaction.guild.roles.fetch(setting(interaction.guildId, "seller_role_id")).catch(() => null); const buyerRole = await interaction.guild.roles.fetch(setting(interaction.guildId, "buyer_role_id")).catch(() => null);
+      if (!sellerRole || !buyerRole) return interaction.reply({ content: "Run /mm-setup again to create participant roles.", ephemeral: true });
+      const sellerMember = await interaction.guild.members.fetch(sellerId); const buyerMember = await interaction.guild.members.fetch(buyerId);
+      await Promise.all([sellerMember.roles.add(sellerRole), sellerMember.roles.remove(buyerRole).catch(() => {}), buyerMember.roles.add(buyerRole), buyerMember.roles.remove(sellerRole).catch(() => {})]);
+      deal = store.updateDeal(id, { seller_user_id: sellerId, buyer_user_id: buyerId });
+      await interaction.update({ embeds: [dealEmbed(deal)], components: ticketRows(deal) }); await interaction.channel.send("Seller: <@" + sellerId + "> · Buyer: <@" + buyerId + "> assigned by staff."); await sendLog(interaction.guild, deal, "PARTICIPANT_ROLES_ASSIGNED"); return;
+    }
     if (interaction.isModalSubmit() && interaction.customId.startsWith("deal:tx:")) {
       const id = Number(interaction.customId.split(":")[2]);
       const deal = store.getDeal(id);
