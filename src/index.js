@@ -10,11 +10,15 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 const SELL_RATE = Number(process.env.SELL_RATE_PER_B || 6);
 const BUY_RATE = Number(process.env.BUY_RATE_PER_B || 7);
 const money = value => (process.env.CURRENCY_SYMBOL || "$") + Number(value).toFixed(2);
-const staffRole = process.env.STAFF_ROLE_ID;
-
-function isStaff(member) {
-  return member.permissions.has(PermissionFlagsBits.Administrator) ||
-    (staffRole && member.roles.cache.has(staffRole));
+function setting(guildId, key, fallback = null) {
+  return store.getSetting(guildId, key) || fallback;
+}
+function staffRoleFor(guildId) {
+  return setting(guildId, "staff_role_id", process.env.STAFF_ROLE_ID);
+}
+function isStaff(member, guildId) {
+  return !!member && (member.permissions.has(PermissionFlagsBits.Administrator) ||
+    (staffRoleFor(guildId) && member.roles.cache.has(staffRoleFor(guildId))));
 }
 function panelEmbed() {
   return new EmbedBuilder()
@@ -62,7 +66,7 @@ function ticketRows(deal) {
   return [row, staff];
 }
 async function sendLog(guild, deal, action) {
-  const channelId = process.env.LOG_CHANNEL_ID;
+  const channelId = setting(guild.id, "log_channel_id", process.env.LOG_CHANNEL_ID);
   if (!channelId) return;
   const channel = await guild.channels.fetch(channelId).catch(() => null);
   if (channel?.isTextBased()) await channel.send({ embeds: [
@@ -78,11 +82,12 @@ async function createTicket(interaction, deal) {
     { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
     { id: interaction.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] }
   ];
+  const staffRole = staffRoleFor(guild.id);
   if (staffRole) overwrites.push({ id: staffRole, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] });
   const channel = await guild.channels.create({
     name: ("deal-" + deal.id + "-" + interaction.user.username).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 90),
     type: ChannelType.GuildText,
-    parent: process.env.TICKET_CATEGORY_ID || undefined,
+    parent: setting(guild.id, "ticket_category_id", process.env.TICKET_CATEGORY_ID) || undefined,
     permissionOverwrites: overwrites,
     topic: "Private Auto MM ticket for deal #" + deal.id
   });
@@ -106,18 +111,52 @@ function parseAmount(raw) {
 
 client.once(Events.ClientReady, ready => {
   console.log("Auto MM online as " + ready.user.tag);
-  const panelId = process.env.PANEL_CHANNEL_ID;
+  const panelId = setting(client.guilds.cache.first()?.id || "", "panel_channel_id", process.env.PANEL_CHANNEL_ID);
   if (panelId) console.log("Use /mm-panel in the configured panel channel to publish the permanent panel.");
 });
 
 client.on(Events.InteractionCreate, async interaction => {
   try {
     if (interaction.isChatInputCommand()) {
+      if (interaction.commandName === "mm-setup") {
+        if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator))
+          return interaction.reply({ content: "Only server administrators can run setup.", ephemeral: true });
+        await interaction.deferReply({ ephemeral: true });
+        const guild = interaction.guild;
+        const makeOrReuseRole = async () => {
+          const saved = setting(guild.id, "staff_role_id", process.env.STAFF_ROLE_ID);
+          const existing = saved ? await guild.roles.fetch(saved).catch(() => null) : null;
+          return existing || await guild.roles.create({ name: "MM Staff", color: 0x5865F2, reason: "DonutSMP Auto MM setup" });
+        };
+        const makeOrReuseChannel = async (key, name, type, options = {}) => {
+          const saved = setting(guild.id, key);
+          const existing = saved ? await guild.channels.fetch(saved).catch(() => null) : null;
+          return existing || await guild.channels.create({ name, type, ...options, reason: "DonutSMP Auto MM setup" });
+        };
+        try {
+          const role = await makeOrReuseRole();
+          const category = await makeOrReuseChannel("ticket_category_id", "MM Tickets", ChannelType.GuildCategory);
+          const panel = await makeOrReuseChannel("panel_channel_id", "mm-deals", ChannelType.GuildText);
+          const logs = await makeOrReuseChannel("log_channel_id", "mm-logs", ChannelType.GuildText);
+          store.setSetting(guild.id, "staff_role_id", role.id);
+          store.setSetting(guild.id, "ticket_category_id", category.id);
+          store.setSetting(guild.id, "panel_channel_id", panel.id);
+          store.setSetting(guild.id, "log_channel_id", logs.id);
+          const panelMessage = await panel.send({ embeds: [panelEmbed()], components: panelRows() });
+          store.db.prepare("INSERT INTO panel_messages(guild_id,channel_id,message_id) VALUES(?,?,?) ON CONFLICT(guild_id) DO UPDATE SET channel_id=excluded.channel_id,message_id=excluded.message_id")
+            .run(guild.id, panel.id, panelMessage.id);
+          return interaction.editReply("✅ Auto MM setup complete!\nStaff role: " + role + "\nTicket category: " + category.name + "\nPublic panel: " + panel + "\nTransaction logs: " + logs + "\n\nYour panel is posted and setup is saved in the bot database.");
+        } catch (error) {
+          console.error("MM setup failed:", error);
+          return interaction.editReply("Setup failed. Make sure the bot has Manage Roles, Manage Channels, View Channels, Send Messages, and Embed Links permissions, and that its role is above the new MM Staff role.");
+        }
+      }
       if (interaction.commandName === "mm-panel") {
-        const channel = process.env.PANEL_CHANNEL_ID
-          ? await interaction.guild.channels.fetch(process.env.PANEL_CHANNEL_ID).catch(() => null)
+        const panelId = setting(interaction.guildId, "panel_channel_id", process.env.PANEL_CHANNEL_ID);
+        const channel = panelId
+          ? await interaction.guild.channels.fetch(panelId).catch(() => null)
           : interaction.channel;
-        if (!channel?.isTextBased()) return interaction.reply({ content: "Set a valid PANEL_CHANNEL_ID or run this in a text channel.", ephemeral: true });
+        if (!channel?.isTextBased()) return interaction.reply({ content: "Run /mm-setup first or use a valid panel channel.", ephemeral: true });
         const message = await channel.send({ embeds: [panelEmbed()], components: panelRows() });
         store.db.prepare("INSERT INTO panel_messages(guild_id,channel_id,message_id) VALUES(?,?,?) ON CONFLICT(guild_id) DO UPDATE SET channel_id=excluded.channel_id,message_id=excluded.message_id")
           .run(interaction.guildId, channel.id, message.id);
@@ -174,12 +213,12 @@ client.on(Events.InteractionCreate, async interaction => {
       let deal = store.getDeal(id);
       if (!deal || deal.guild_id !== interaction.guildId) return interaction.reply({ content: "Deal not found.", ephemeral: true });
       if (action === "confirm") {
-        if (interaction.user.id !== deal.creator_id && !isStaff(interaction.member)) return interaction.reply({ content: "Only the deal creator or staff can confirm this ticket.", ephemeral: true });
+        if (interaction.user.id !== deal.creator_id && !isStaff(interaction.member, interaction.guildId)) return interaction.reply({ content: "Only the deal creator or staff can confirm this ticket.", ephemeral: true });
         deal = store.updateDeal(id, { creator_confirmed: 1 });
         await interaction.update({ embeds: [dealEmbed(deal)], components: ticketRows(deal) });
         return sendLog(interaction.guild, deal, "CONFIRMED");
       }
-      if (["approve", "complete"].includes(action) && !isStaff(interaction.member))
+      if (["approve", "complete"].includes(action) && !isStaff(interaction.member, interaction.guildId))
         return interaction.reply({ content: "Only configured staff can use this control.", ephemeral: true });
       if (action === "approve") {
         if (deal.status !== "PENDING") return interaction.reply({ content: "This deal is not pending approval.", ephemeral: true });
