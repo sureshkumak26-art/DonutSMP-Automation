@@ -36,6 +36,20 @@ db.exec(`
   );
 `);
 
+// Safe additive migrations keep existing SQLite databases usable after upgrades.
+const dealColumns = new Set(db.prepare("PRAGMA table_info(deals)").all().map(column => column.name));
+for (const [name, definition] of [
+  ["currency", "TEXT"],
+  ["payment_address", "TEXT"],
+  ["tx_hash", "TEXT"],
+  ["payment_verified", "INTEGER NOT NULL DEFAULT 0"],
+  ["other_user_id", "TEXT"],
+  ["seller_user_id", "TEXT"],
+  ["buyer_user_id", "TEXT"]
+]) {
+  if (!dealColumns.has(name)) db.exec("ALTER TABLE deals ADD COLUMN " + name + " " + definition);
+}
+
 module.exports = {
   db,
   getSetting(guildId, key) {
@@ -47,13 +61,13 @@ module.exports = {
   },
   createDeal(data) {
     const result = db.prepare(`INSERT INTO deals
-      (guild_id, creator_id, type, amount_m, price, creator_ign, other_ign)
-      VALUES (@guild_id, @creator_id, @type, @amount_m, @price, @creator_ign, @other_ign)`).run(data);
+      (guild_id, creator_id, type, amount_m, price, creator_ign, other_ign, currency, payment_address)
+      VALUES (@guild_id, @creator_id, @type, @amount_m, @price, @creator_ign, @other_ign, @currency, @payment_address)`).run(data);
     return db.prepare("SELECT * FROM deals WHERE id = ?").get(result.lastInsertRowid);
   },
   getDeal(id) { return db.prepare("SELECT * FROM deals WHERE id = ?").get(id); },
   updateDeal(id, fields) {
-    const allowed = ["channel_id", "status", "creator_confirmed", "other_confirmed"];
+    const allowed = ["channel_id", "status", "creator_confirmed", "other_confirmed", "tx_hash", "payment_verified", "other_user_id", "seller_user_id", "buyer_user_id"];
     const entries = Object.entries(fields).filter(([key]) => allowed.includes(key));
     if (!entries.length) return;
     const sql = entries.map(([key]) => key + " = @" + key).join(", ");

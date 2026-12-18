@@ -1,0 +1,31 @@
+name: Auto MM CI
+
+on:
+  push:
+    branches:
+      - main
+      - feature/multicurrency-manual-pricing
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Check JavaScript syntax
+        run: |
+          node --check src/index.js
+          node --check src/database.js
+          node --check src/deploy-commands.js
+      - name: Smoke test SQLite schema and deal persistence
+        run: |
+          DATABASE_PATH=./tmp/ci.sqlite node -e "const s=require('./src/database'); const d=s.createDeal({guild_id:'ci',creator_id:'user',type:'SELL',amount_m:10,price:1.25,creator_ign:'Seller',other_ign:'Buyer',currency:'LTC',payment_address:'ltc_test_address'}); if(d.currency!=='LTC'||d.price!==1.25) process.exit(1); const u=s.updateDeal(d.id,{tx_hash:'test_transaction_hash_123456',payment_verified:1}); if(u.payment_verified!==1) process.exit(1); console.log('SQLite smoke test passed');"
