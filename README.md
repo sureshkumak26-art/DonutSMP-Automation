@@ -20,7 +20,7 @@ A Discord.js v14 automatic middleman workflow for DonutSMP money deals. It uses 
 
 ## Setup
 1. Create a Discord application and bot in the Discord Developer Portal.
-2. Enable the bot and invite it with the `bot` and `applications.commands` scopes. Grant View Channels, Send Messages, Embed Links, Read Message History, Manage Channels and Manage Permissions.
+2. Enable the bot and invite it with the `bot` and `applications.commands` scopes. Grant View Channels, Send Messages, Embed Links, Read Message History, Manage Channels, Manage Roles and Manage Permissions.
 3. Copy `.env.example` to `.env` and fill in the values.
 4. Install Node.js 20.11+.
 5. Run:
