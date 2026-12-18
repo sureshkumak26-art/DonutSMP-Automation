@@ -3,6 +3,10 @@ const { REST, Routes, SlashCommandBuilder, PermissionFlagsBits } = require("disc
 
 const commands = [
   new SlashCommandBuilder()
+    .setName("mm-setup")
+    .setDescription("Automatically create the MM role, channels, and public panel")
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  new SlashCommandBuilder()
     .setName("mm-panel")
     .setDescription("Post or refresh the public Auto MM deal panel")
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
