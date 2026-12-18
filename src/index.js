@@ -214,6 +214,7 @@ client.on(Events.InteractionCreate, async interaction => {
       if (!currency) return interaction.reply({ content: "Choose LTC, BTC, ETH, or USDT-TRC20.", ephemeral: true });
       const addressKey = { LTC: "LTC_PAYMENT_ADDRESS", BTC: "BTC_PAYMENT_ADDRESS", ETH: "ETH_PAYMENT_ADDRESS", "USDT-TRC20": "USDT_TRC20_PAYMENT_ADDRESS" }[currency];
       const paymentAddress = process.env[addressKey] || "";
+      if (!paymentAddress) return interaction.reply({ content: "This payment currency is not configured by the server yet. Please contact staff.", ephemeral: true });
       const deal = store.createDeal({
         guild_id: interaction.guildId, creator_id: interaction.user.id, type,
         amount_m: amountM, price, currency, payment_address: paymentAddress,
@@ -228,6 +229,7 @@ client.on(Events.InteractionCreate, async interaction => {
       const id = Number(interaction.customId.split(":")[2]);
       const deal = store.getDeal(id);
       if (!deal || deal.guild_id !== interaction.guildId || interaction.user.id !== deal.creator_id) return interaction.reply({ content: "Deal not found or not yours.", ephemeral: true });
+      if (deal.payment_verified || deal.status === "COMPLETED" || deal.status === "CANCELLED") return interaction.reply({ content: "This deal no longer accepts transaction submissions.", ephemeral: true });
       const txHash = interaction.fields.getTextInputValue("tx_hash").trim();
       if (!/^[a-zA-Z0-9]{20,160}$/.test(txHash)) return interaction.reply({ content: "Transaction ID format is invalid.", ephemeral: true });
       const updated = store.updateDeal(id, { tx_hash: txHash });
@@ -258,6 +260,7 @@ client.on(Events.InteractionCreate, async interaction => {
       if (["approve", "verify", "complete"].includes(action) && !isStaff(interaction.member, interaction.guildId))
         return interaction.reply({ content: "Only configured staff can use this control.", ephemeral: true });
       if (action === "approve") {
+        if (!deal.creator_confirmed) return interaction.reply({ content: "The deal creator must confirm the deal details first.", ephemeral: true });
         if (deal.status !== "PENDING") return interaction.reply({ content: "This deal is not pending approval.", ephemeral: true });
         deal = store.updateDeal(id, { status: "AWAITING_STAFF" });
       } else if (action === "verify") {
