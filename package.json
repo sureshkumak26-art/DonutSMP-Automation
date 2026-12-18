@@ -1,0 +1,16 @@
+{
+  "name": "donutsmp-auto-mm",
+  "version": "1.0.0",
+  "description": "DonutSMP Discord automatic middleman and deal ticket bot",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "deploy-commands": "node src/deploy-commands.js"
+  },
+  "engines": { "node": ">=20.11.0" },
+  "dependencies": {
+    "better-sqlite3": "^11.8.1",
+    "discord.js": "^14.19.3",
+    "dotenv": "^16.4.7"
+  }
+}
