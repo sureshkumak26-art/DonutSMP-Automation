@@ -5,6 +5,7 @@ const {
   TextInputBuilder, TextInputStyle, EmbedBuilder, Events
 } = require("discord.js");
 const store = require("./database");
+const registerCommands = require("./deploy-commands");
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 const SELL_RATE = Number(process.env.SELL_RATE_PER_B || 6);
@@ -247,5 +248,14 @@ client.on(Events.InteractionCreate, async interaction => {
   }
 });
 
-if (!process.env.DISCORD_TOKEN) throw new Error("DISCORD_TOKEN is missing.");
-client.login(process.env.DISCORD_TOKEN);
+async function startBot() {
+  if (!process.env.DISCORD_TOKEN) throw new Error("DISCORD_TOKEN is missing.");
+  // Register guild slash commands automatically; no Render Shell needed.
+  await registerCommands();
+  await client.login(process.env.DISCORD_TOKEN);
+}
+
+startBot().catch(error => {
+  console.error("Auto MM startup failed:", error);
+  process.exit(1);
+});
