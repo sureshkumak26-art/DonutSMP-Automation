@@ -23,6 +23,12 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+  CREATE TABLE IF NOT EXISTS guild_settings (
+    guild_id TEXT NOT NULL,
+    setting_key TEXT NOT NULL,
+    setting_value TEXT NOT NULL,
+    PRIMARY KEY (guild_id, setting_key)
+  );
   CREATE TABLE IF NOT EXISTS panel_messages (
     guild_id TEXT PRIMARY KEY,
     channel_id TEXT NOT NULL,
@@ -32,6 +38,13 @@ db.exec(`
 
 module.exports = {
   db,
+  getSetting(guildId, key) {
+    return db.prepare("SELECT setting_value FROM guild_settings WHERE guild_id = ? AND setting_key = ?").get(guildId, key)?.setting_value || null;
+  },
+  setSetting(guildId, key, value) {
+    db.prepare("INSERT INTO guild_settings(guild_id, setting_key, setting_value) VALUES(?,?,?) ON CONFLICT(guild_id, setting_key) DO UPDATE SET setting_value=excluded.setting_value")
+      .run(guildId, key, String(value));
+  },
   createDeal(data) {
     const result = db.prepare(`INSERT INTO deals
       (guild_id, creator_id, type, amount_m, price, creator_ign, other_ign)
