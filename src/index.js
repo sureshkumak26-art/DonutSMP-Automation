@@ -8,8 +8,6 @@ const store = require("./database");
 const registerCommands = require("./deploy-commands");
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
-const SELL_RATE = Number(process.env.SELL_RATE_PER_B || 6);
-const BUY_RATE = Number(process.env.BUY_RATE_PER_B || 7);
 const money = value => (process.env.CURRENCY_SYMBOL || "$") + Number(value).toFixed(2);
 function setting(guildId, key, fallback = null) {
   return store.getSetting(guildId, key) || fallback;
@@ -25,10 +23,10 @@ function panelEmbed() {
   return new EmbedBuilder()
     .setColor(0x5865F2)
     .setTitle("🍩 DonutSMP Automatic Middleman")
-    .setDescription("Choose **Sell** or **Buy** to calculate your deal and open a private ticket. A staff member must approve the trade before it can be completed.")
+    .setDescription("Choose **Sell** or **Buy** to open a private ticket. Enter your own agreed price and payment currency. Staff must verify payment before completion.")
     .addFields(
-      { name: "Selling rate", value: "**1B = $6**", inline: true },
-      { name: "Buying rate", value: "**1B = $7**", inline: true },
+      { name: "Payment currencies", value: "**LTC · BTC · ETH · USDT (TRC20)**", inline: true },
+      { name: "Pricing", value: "Enter the agreed price manually in USD. No fixed rates.", inline: true },
       { name: "Amount format", value: "Use B or M (example: 2.5B or 250M)." }
     )
     .setFooter({ text: "Never trade outside your official ticket. Staff approval is required." });
@@ -47,7 +45,11 @@ function dealEmbed(deal) {
     .setTitle("Deal #" + deal.id + " · " + deal.type)
     .addFields(
       { name: "Amount", value: "**" + amount + "**", inline: true },
-      { name: "Accepted payment coins", value: "**USDT · LTC · ETH · BTC · USDC**", inline: false },
+      { name: "Agreed price", value: "**" + money(deal.price) + "**", inline: true },
+      { name: "Payment currency", value: "**" + (deal.currency || "Not set") + "**", inline: true },
+      { name: "Payment address", value: deal.payment_address || "Not configured", inline: false },
+      { name: "Transaction ID", value: deal.tx_hash || "Not submitted", inline: false },
+      { name: "Payment verification", value: deal.payment_verified ? "Verified by staff" : "Not verified", inline: true },
       { name: "Creator IGN", value: deal.creator_ign, inline: true },
       { name: "Other trader IGN", value: deal.other_ign, inline: true },
       { name: "Status", value: deal.status, inline: true },
@@ -58,10 +60,12 @@ function ticketRows(deal) {
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("deal:confirm:" + deal.id).setLabel("Confirm details").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId("deal:dispute:" + deal.id).setLabel("Dispute").setStyle(ButtonStyle.Danger),
-    new ButtonBuilder().setCustomId("deal:cancel:" + deal.id).setLabel("Cancel").setStyle(ButtonStyle.Secondary)
+    new ButtonBuilder().setCustomId("deal:cancel:" + deal.id).setLabel("Cancel").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId("deal:submit_tx:" + deal.id).setLabel("Submit transaction ID").setStyle(ButtonStyle.Primary)
   );
   const staff = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId("deal:approve:" + deal.id).setLabel("Staff approve").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId("deal:verify:" + deal.id).setLabel("Verify payment").setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId("deal:complete:" + deal.id).setLabel("Mark completed").setStyle(ButtonStyle.Success)
   );
   return [row, staff];
@@ -191,7 +195,9 @@ client.on(Events.InteractionCreate, async interaction => {
       modal.addComponents(
         new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("amount").setLabel("Amount (example: 250M or 1B)").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(20)),
         new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("your_ign").setLabel("Your Minecraft IGN").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(16)),
-        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("other_ign").setLabel("Other trader's Minecraft IGN").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(16))
+        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("other_ign").setLabel("Other trader's Minecraft IGN").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(16)),
+        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("price").setLabel("Agreed price in USD (example: 12.50)").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(16)),
+        new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("currency").setLabel("LTC, BTC, ETH, or USDT-TRC20").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(16))
       );
       return interaction.showModal(modal);
     }
@@ -200,11 +206,17 @@ client.on(Events.InteractionCreate, async interaction => {
       const type = interaction.customId.split(":")[2];
       const amountM = parseAmount(interaction.fields.getTextInputValue("amount"));
       if (!amountM) return interaction.reply({ content: "Invalid amount. Enter an amount like 250M or 1B.", ephemeral: true });
-      const rate = type === "SELL" ? SELL_RATE : BUY_RATE;
-      const price = amountM / 1000 * rate;
+      const price = Number(interaction.fields.getTextInputValue("price").trim());
+      const rawCurrency = interaction.fields.getTextInputValue("currency").trim().toUpperCase().replace(/\\s+/g, "");
+      const currencyMap = { LTC: "LTC", BTC: "BTC", ETH: "ETH", "USDT-TRC20": "USDT-TRC20", USDT: "USDT-TRC20" };
+      const currency = currencyMap[rawCurrency];
+      if (!Number.isFinite(price) || price <= 0 || price > 100000000) return interaction.reply({ content: "Enter a valid agreed USD price greater than zero.", ephemeral: true });
+      if (!currency) return interaction.reply({ content: "Choose LTC, BTC, ETH, or USDT-TRC20.", ephemeral: true });
+      const addressKey = { LTC: "LTC_PAYMENT_ADDRESS", BTC: "BTC_PAYMENT_ADDRESS", ETH: "ETH_PAYMENT_ADDRESS", "USDT-TRC20": "USDT_TRC20_PAYMENT_ADDRESS" }[currency];
+      const paymentAddress = process.env[addressKey] || "";
       const deal = store.createDeal({
         guild_id: interaction.guildId, creator_id: interaction.user.id, type,
-        amount_m: amountM, price,
+        amount_m: amountM, price, currency, payment_address: paymentAddress,
         creator_ign: interaction.fields.getTextInputValue("your_ign").trim(),
         other_ign: interaction.fields.getTextInputValue("other_ign").trim()
       });
@@ -212,26 +224,51 @@ client.on(Events.InteractionCreate, async interaction => {
       return createTicket(interaction, deal);
     }
 
+    if (interaction.isModalSubmit() && interaction.customId.startsWith("deal:tx:")) {
+      const id = Number(interaction.customId.split(":")[2]);
+      const deal = store.getDeal(id);
+      if (!deal || deal.guild_id !== interaction.guildId || interaction.user.id !== deal.creator_id) return interaction.reply({ content: "Deal not found or not yours.", ephemeral: true });
+      const txHash = interaction.fields.getTextInputValue("tx_hash").trim();
+      if (!/^[a-zA-Z0-9]{20,160}$/.test(txHash)) return interaction.reply({ content: "Transaction ID format is invalid.", ephemeral: true });
+      const updated = store.updateDeal(id, { tx_hash: txHash });
+      await interaction.reply({ content: "Transaction ID saved. Staff must independently verify network, destination, exact amount and confirmations. Automatic on-chain verification is not enabled.", ephemeral: true });
+      const ticket = await interaction.guild.channels.fetch(updated.channel_id).catch(() => null);
+      if (ticket?.isTextBased()) await ticket.send({ content: "Payment transaction ID submitted. Staff: verify it independently before pressing Verify payment.", embeds: [dealEmbed(updated)] });
+      await sendLog(interaction.guild, updated, "TX_SUBMITTED");
+      return;
+    }
+
     if (interaction.isButton() && interaction.customId.startsWith("deal:")) {
       const [, action, idText] = interaction.customId.split(":");
       const id = Number(idText);
       let deal = store.getDeal(id);
       if (!deal || deal.guild_id !== interaction.guildId) return interaction.reply({ content: "Deal not found.", ephemeral: true });
+      if (action === "submit_tx") {
+        if (interaction.user.id !== deal.creator_id) return interaction.reply({ content: "Only the deal creator can submit the transaction ID.", ephemeral: true });
+        const modal = new ModalBuilder().setCustomId("deal:tx:" + id).setTitle("Submit transaction ID");
+        modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId("tx_hash").setLabel("Transaction hash / ID").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(160)));
+        return interaction.showModal(modal);
+      }
       if (action === "confirm") {
         if (interaction.user.id !== deal.creator_id && !isStaff(interaction.member, interaction.guildId)) return interaction.reply({ content: "Only the deal creator or staff can confirm this ticket.", ephemeral: true });
         deal = store.updateDeal(id, { creator_confirmed: 1 });
         await interaction.update({ embeds: [dealEmbed(deal)], components: ticketRows(deal) });
         return sendLog(interaction.guild, deal, "CONFIRMED");
       }
-      if (["approve", "complete"].includes(action) && !isStaff(interaction.member, interaction.guildId))
+      if (["approve", "verify", "complete"].includes(action) && !isStaff(interaction.member, interaction.guildId))
         return interaction.reply({ content: "Only configured staff can use this control.", ephemeral: true });
       if (action === "approve") {
         if (deal.status !== "PENDING") return interaction.reply({ content: "This deal is not pending approval.", ephemeral: true });
         deal = store.updateDeal(id, { status: "AWAITING_STAFF" });
+      } else if (action === "verify") {
+        if (!deal.tx_hash) return interaction.reply({ content: "A transaction ID must be submitted first.", ephemeral: true });
+        if (!deal.payment_address) return interaction.reply({ content: "Configure this currency's payment address in Render first.", ephemeral: true });
+        deal = store.updateDeal(id, { payment_verified: 1, status: "PAYMENT_VERIFIED" });
       } else if (action === "complete") {
-        if (deal.status !== "AWAITING_STAFF") return interaction.reply({ content: "Staff must approve this deal first.", ephemeral: true });
+        if (!deal.payment_verified || deal.status !== "PAYMENT_VERIFIED") return interaction.reply({ content: "Staff must verify payment before completion.", ephemeral: true });
         deal = store.updateDeal(id, { status: "COMPLETED" });
       } else if (action === "dispute") {
+        if (interaction.user.id !== deal.creator_id && !isStaff(interaction.member, interaction.guildId)) return interaction.reply({ content: "Only the creator or staff can dispute this deal.", ephemeral: true });
         deal = store.updateDeal(id, { status: "DISPUTED" });
       } else if (action === "cancel") {
         if (interaction.user.id !== deal.creator_id && !isStaff(interaction.member, interaction.guildId)) return interaction.reply({ content: "Only the creator or staff can cancel this deal.", ephemeral: true });
