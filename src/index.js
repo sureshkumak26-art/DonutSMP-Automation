@@ -38,21 +38,16 @@ function dealEmbed(deal) {
   const amount = deal.amount_m >= 1000
     ? (deal.amount_m / 1000).toLocaleString("en-US", { maximumFractionDigits: 3 }) + "B"
     : deal.amount_m.toLocaleString("en-US", { maximumFractionDigits: 3 }) + "M";
-  const rate = deal.type === "SELL" ? SELL_RATE : BUY_RATE;
-  const rateLabel = deal.type === "SELL" ? "Selling rate" : "Buying rate";
-  const calculation = (deal.amount_m / 1000).toLocaleString("en-US", { maximumFractionDigits: 3 }) +
-    "B × " + money(rate) + " per 1B = **" + money(deal.price) + "**";
   return new EmbedBuilder().setColor(deal.status === "COMPLETED" ? 0x2ECC71 : 0xF1C40F)
     .setTitle("Deal #" + deal.id + " · " + deal.type)
     .addFields(
       { name: "Amount", value: "**" + amount + "**", inline: true },
-      { name: rateLabel, value: "**1B = " + money(rate) + "**", inline: true },
-      { name: "Calculated total", value: calculation, inline: false },
+      { name: "Accepted payment coins", value: "**USDT · LTC · ETH · BTC · USDC**", inline: false },
       { name: "Creator IGN", value: deal.creator_ign, inline: true },
       { name: "Other trader IGN", value: deal.other_ign, inline: true },
       { name: "Status", value: deal.status, inline: true },
       { name: "Creator confirmation", value: deal.creator_confirmed ? "Confirmed" : "Waiting", inline: true }
-    ).setFooter({ text: "Deal ID: " + deal.id + " · B/M calculator applied automatically" });
+    ).setFooter({ text: "Deal ID: " + deal.id });
 }
 function ticketRows(deal) {
   const row = new ActionRowBuilder().addComponents(
