@@ -135,9 +135,13 @@ client.on(Events.InteractionCreate, async interaction => {
         };
         try {
           const role = await makeOrReuseRole();
-          const category = await makeOrReuseChannel("ticket_category_id", "MM Tickets", ChannelType.GuildCategory);
+          const privateOverwrites = [
+            { id: guild.roles.everyone.id, deny: [PermissionFlagsBits.ViewChannel] },
+            { id: role.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory] }
+          ];
+          const category = await makeOrReuseChannel("ticket_category_id", "MM Tickets", ChannelType.GuildCategory, { permissionOverwrites: privateOverwrites });
           const panel = await makeOrReuseChannel("panel_channel_id", "mm-deals", ChannelType.GuildText);
-          const logs = await makeOrReuseChannel("log_channel_id", "mm-logs", ChannelType.GuildText);
+          const logs = await makeOrReuseChannel("log_channel_id", "mm-logs", ChannelType.GuildText, { permissionOverwrites: privateOverwrites });
           store.setSetting(guild.id, "staff_role_id", role.id);
           store.setSetting(guild.id, "ticket_category_id", category.id);
           store.setSetting(guild.id, "panel_channel_id", panel.id);
@@ -229,7 +233,7 @@ client.on(Events.InteractionCreate, async interaction => {
       } else if (action === "dispute") {
         deal = store.updateDeal(id, { status: "DISPUTED" });
       } else if (action === "cancel") {
-        if (interaction.user.id !== deal.creator_id && !isStaff(interaction.member)) return interaction.reply({ content: "Only the creator or staff can cancel this deal.", ephemeral: true });
+        if (interaction.user.id !== deal.creator_id && !isStaff(interaction.member, interaction.guildId)) return interaction.reply({ content: "Only the creator or staff can cancel this deal.", ephemeral: true });
         deal = store.updateDeal(id, { status: "CANCELLED" });
       }
       await interaction.update({ embeds: [dealEmbed(deal)], components: ticketRows(deal) });
