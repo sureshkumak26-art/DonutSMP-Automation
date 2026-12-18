@@ -42,7 +42,10 @@ for (const [name, definition] of [
   ["currency", "TEXT"],
   ["payment_address", "TEXT"],
   ["tx_hash", "TEXT"],
-  ["payment_verified", "INTEGER NOT NULL DEFAULT 0"]
+  ["payment_verified", "INTEGER NOT NULL DEFAULT 0"],
+  ["other_user_id", "TEXT"],
+  ["seller_user_id", "TEXT"],
+  ["buyer_user_id", "TEXT"]
 ]) {
   if (!dealColumns.has(name)) db.exec("ALTER TABLE deals ADD COLUMN " + name + " " + definition);
 }
@@ -64,7 +67,7 @@ module.exports = {
   },
   getDeal(id) { return db.prepare("SELECT * FROM deals WHERE id = ?").get(id); },
   updateDeal(id, fields) {
-    const allowed = ["channel_id", "status", "creator_confirmed", "other_confirmed", "tx_hash", "payment_verified"];
+    const allowed = ["channel_id", "status", "creator_confirmed", "other_confirmed", "tx_hash", "payment_verified", "other_user_id", "seller_user_id", "buyer_user_id"];
     const entries = Object.entries(fields).filter(([key]) => allowed.includes(key));
     if (!entries.length) return;
     const sql = entries.map(([key]) => key + " = @" + key).join(", ");
