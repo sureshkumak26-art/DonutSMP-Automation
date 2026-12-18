@@ -8,7 +8,8 @@ A Discord.js v14 automatic middleman workflow for DonutSMP money deals. It uses 
 - The calculator accepts B and M amounts (for example, 1B, 250M or 2.5B).
 
 ## Features
-- `/mm-panel`: post the public Buy/Sell panel.
+- `/mm-setup`: automatically creates the MM Staff role, private ticket category, public panel channel and private transaction-log channel, then posts the Buy/Sell panel. Run once as a server administrator.
+- `/mm-panel`: post or refresh the public Buy/Sell panel.
 - Buy/Sell buttons open a form for amount and both Minecraft IGNs.
 - Automatically calculates the estimated USD value.
 - Creates a private ticket visible to the creator and configured staff role.
@@ -28,10 +29,10 @@ A Discord.js v14 automatic middleman workflow for DonutSMP money deals. It uses 
    npm run deploy-commands
    npm start
    ```
-6. In your configured server, run `/mm-panel` once. The panel message remains in the channel after bot restarts.
+6. In your server, run `/mm-setup` as an administrator. It creates and saves the required role/channels and posts the panel. Run `/mm-panel` later if you want to post another panel message.
 
 ## Environment
-See `.env.example`. Set `STAFF_ROLE_ID` to the role allowed to approve and complete deals. Set `PANEL_CHANNEL_ID` for the public panel, `TICKET_CATEGORY_ID` for ticket placement and `LOG_CHANNEL_ID` for optional logs.
+See `.env.example`. `DISCORD_TOKEN`, `CLIENT_ID` and `GUILD_ID` are required. The `/mm-setup` command creates and stores the staff role, panel channel, ticket category and log channel in SQLite, so the related ID variables are optional when using automatic setup. `DATABASE_PATH` defaults to `./data/deals.sqlite`; rates default to 6 and 7 dollars per billion.
 
 ## Important workflow note
 This first version creates a private ticket for the person who opens the deal and staff. It collects the other trader's Minecraft IGN but does not yet grant a second Discord user access automatically. Add the other trader to the ticket manually or provide their Discord user ID in a later enhancement. A staff member must approve before a deal can be marked completed.
