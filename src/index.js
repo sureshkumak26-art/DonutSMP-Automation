@@ -207,7 +207,7 @@ client.on(Events.InteractionCreate, async interaction => {
       const amountM = parseAmount(interaction.fields.getTextInputValue("amount"));
       if (!amountM) return interaction.reply({ content: "Invalid amount. Enter an amount like 250M or 1B.", ephemeral: true });
       const price = Number(interaction.fields.getTextInputValue("price").trim());
-      const rawCurrency = interaction.fields.getTextInputValue("currency").trim().toUpperCase().replace(/\\s+/g, "");
+      const rawCurrency = interaction.fields.getTextInputValue("currency").trim().toUpperCase().replace(/\s+/g, "");
       const currencyMap = { LTC: "LTC", BTC: "BTC", ETH: "ETH", "USDT-TRC20": "USDT-TRC20", USDT: "USDT-TRC20" };
       const currency = currencyMap[rawCurrency];
       if (!Number.isFinite(price) || price <= 0 || price > 100000000) return interaction.reply({ content: "Enter a valid agreed USD price greater than zero.", ephemeral: true });
@@ -261,6 +261,7 @@ client.on(Events.InteractionCreate, async interaction => {
         if (deal.status !== "PENDING") return interaction.reply({ content: "This deal is not pending approval.", ephemeral: true });
         deal = store.updateDeal(id, { status: "AWAITING_STAFF" });
       } else if (action === "verify") {
+        if (deal.status !== "AWAITING_STAFF") return interaction.reply({ content: "Staff must approve this deal before payment verification.", ephemeral: true });
         if (!deal.tx_hash) return interaction.reply({ content: "A transaction ID must be submitted first.", ephemeral: true });
         if (!deal.payment_address) return interaction.reply({ content: "Configure this currency's payment address in Render first.", ephemeral: true });
         deal = store.updateDeal(id, { payment_verified: 1, status: "PAYMENT_VERIFIED" });
